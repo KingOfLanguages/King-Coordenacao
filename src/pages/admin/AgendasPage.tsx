@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   CalendarPlus, Users, Plus, Trash2, Power, Pencil, Link2, Copy, Check, ExternalLink, X, Video,
 } from 'lucide-react'
@@ -319,7 +320,7 @@ function AgendaCard({ agenda, indice }: { agenda: AgendaComRecorrencias; indice:
 
       <div className="space-y-2">
         {agenda.recorrencias.map(r => (
-          <RecorrenciaRow key={r.id} recorrencia={r} />
+          <RecorrenciaRow key={r.id} recorrencia={r} coordenadorId={agenda.coordenador?.id ?? null} />
         ))}
 
         {adicionandoHorario ? (
@@ -375,7 +376,7 @@ function AgendaCard({ agenda, indice }: { agenda: AgendaComRecorrencias; indice:
 
 // ─── Linha de recorrência (horário semanal) ─────────────────────────────────
 
-function RecorrenciaRow({ recorrencia }: { recorrencia: RecorrenciaComReservas }) {
+function RecorrenciaRow({ recorrencia, coordenadorId }: { recorrencia: RecorrenciaComReservas; coordenadorId: string | null }) {
   const editar = useEditarRecorrencia()
   const alternar = useAlternarRecorrencia()
   const excluir = useExcluirRecorrencia()
@@ -386,6 +387,22 @@ function RecorrenciaRow({ recorrencia }: { recorrencia: RecorrenciaComReservas }
   const [hora, setHora] = useState(recorrencia.hora.slice(0, 5))
   const [capacidade, setCapacidade] = useState(recorrencia.capacidade)
   const [meetLink, setMeetLink] = useState(recorrencia.meet_link ?? '')
+  const [trocarNasReservadas, setTrocarNasReservadas] = useState(false)
+  // Hora em que a edição foi aberta (render precisa ser puro: nada de Date.now() aqui).
+  const [abertoEm, setAbertoEm] = useState(0)
+
+  function abrirEdicao() {
+    setAbertoEm(Date.now())
+    setEditando(true)
+  }
+
+  // Reuniões que já têm reserva e ficariam no link antigo se o link mudar — o
+  // mesmo critério do useEditarRecorrencia, para avisar ANTES de salvar.
+  const reservadasNoLinkAntigo = editando && linkValido(meetLink)
+    ? recorrencia.proximas_ocorrencias.filter(o =>
+        new Date(o.data_hora).getTime() > abertoEm && o.inscritos > 0 && o.meet_link !== meetLink.trim())
+    : []
+  const professoresAfetados = reservadasNoLinkAntigo.reduce((s, o) => s + o.inscritos, 0)
 
   async function salvar() {
     if (!linkValido(meetLink)) {
@@ -393,8 +410,18 @@ function RecorrenciaRow({ recorrencia }: { recorrencia: RecorrenciaComReservas }
       return
     }
     try {
-      await editar.mutateAsync({ id: recorrencia.id, dia_semana: diaSemana, hora: `${hora}:00`, capacidade, meet_link: meetLink.trim() })
-      toast.success('Horário atualizado.')
+      const { mantidas } = await editar.mutateAsync({
+        id: recorrencia.id, dia_semana: diaSemana, hora: `${hora}:00`, capacidade, meet_link: meetLink.trim(),
+        trocar_nas_reservadas: trocarNasReservadas,
+      })
+      if (trocarNasReservadas && reservadasNoLinkAntigo.length) {
+        toast.warning(`Link trocado também nas reuniões com reserva. Avise ${professoresAfetados === 1 ? 'o professor' : `os ${professoresAfetados} professores`}: o e-mail deles tem o link antigo.`)
+      } else if (mantidas) {
+        toast.success(`Horário atualizado. ${mantidas === 1 ? 'A reunião que já tem reserva continua' : `As ${mantidas} reuniões que já têm reserva continuam`} no link antigo.`)
+      } else {
+        toast.success('Horário atualizado.')
+      }
+      setTrocarNasReservadas(false)
       setEditando(false)
     } catch {
       toast.error('Erro ao salvar horário.')
@@ -442,6 +469,25 @@ function RecorrenciaRow({ recorrencia }: { recorrencia: RecorrenciaComReservas }
         <Button size="icon-sm" variant="ghost" onClick={() => setEditando(false)}>
           <X className="h-3.5 w-3.5" />
         </Button>
+
+        {reservadasNoLinkAntigo.length > 0 && (
+          <div className="basis-full space-y-1.5 rounded-lg border border-aviso-warnBd bg-aviso-warnBg px-3 py-2 text-[11.5px] text-aviso-warnFg">
+            <p>
+              {reservadasNoLinkAntigo.map(o => `${diaCurto(new Date(o.data_hora).getTime())} (${o.inscritos} ${o.inscritos === 1 ? 'professor' : 'professores'})`).join(', ')}
+              {reservadasNoLinkAntigo.length === 1 ? ' já tem reserva e continua' : ' já têm reserva e continuam'} no
+              link antigo, que foi o que chegou no e-mail de quem reservou. O link novo vale para as reuniões sem reserva.
+            </p>
+            <label className="flex items-center gap-1.5 font-medium">
+              <input
+                type="checkbox"
+                checked={trocarNasReservadas}
+                onChange={e => setTrocarNasReservadas(e.target.checked)}
+                className="h-3.5 w-3.5"
+              />
+              O link antigo não funciona mais: trocar também nelas (você avisa os professores)
+            </label>
+          </div>
+        )}
       </div>
     )
   }
@@ -467,14 +513,11 @@ function RecorrenciaRow({ recorrencia }: { recorrencia: RecorrenciaComReservas }
                 <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[10px] font-medium text-ink-muted">Pausado</span>
               )}
             </div>
-            <span className="flex items-center gap-1 text-[11.5px] text-ink-muted">
-              <Users className="h-3 w-3" />
-              até {recorrencia.capacidade} vaga{recorrencia.capacidade === 1 ? '' : 's'} · {recorrencia.proximas_reservas} reservada{recorrencia.proximas_reservas === 1 ? '' : 's'}
-            </span>
+            <ResumoReservas recorrencia={recorrencia} coordenadorId={coordenadorId} />
           </div>
         </div>
         <div className="flex items-center gap-1 flex-shrink-0">
-          <Button size="icon-sm" variant="ghost" onClick={() => setEditando(true)} title="Editar">
+          <Button size="icon-sm" variant="ghost" onClick={abrirEdicao} title="Editar">
             <Pencil className="h-3.5 w-3.5" />
           </Button>
           <Button size="icon-sm" variant="ghost" onClick={toggle} disabled={alternar.isPending} title={recorrencia.ativo ? 'Pausar' : 'Reativar'}>
@@ -487,15 +530,21 @@ function RecorrenciaRow({ recorrencia }: { recorrencia: RecorrenciaComReservas }
       </div>
 
       {recorrencia.meet_link ? (
-        <a
-          href={recorrencia.meet_link}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center gap-1.5 w-fit rounded-lg border border-accentBlue/25 bg-accentBlue-soft/30 px-2.5 py-1 text-[11px] text-accentBlue hover:bg-accentBlue-soft/50"
-        >
-          <Video className="h-3 w-3 flex-shrink-0" />
-          <span className="truncate max-w-[260px]">{recorrencia.meet_link}</span>
-        </a>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <a
+            href={recorrencia.meet_link}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 w-fit min-w-0 rounded-lg border border-accentBlue/25 bg-accentBlue-soft/30 px-2.5 py-1 text-[11px] text-accentBlue hover:bg-accentBlue-soft/50"
+          >
+            <Video className="h-3 w-3 flex-shrink-0" />
+            <span className="truncate max-w-[260px]">{recorrencia.meet_link}</span>
+          </a>
+          {/* O link é da regra, não de uma semana: o mesmo vale para todas as
+              ocorrências. Sem isso, com o card falando da semana seguinte, ele
+              parecia ser "o link da semana que vem". */}
+          <span className="text-[10.5px] text-ink-muted">mesmo link toda semana</span>
+        </div>
       ) : (
         <p className="flex items-center gap-1.5 text-[11px] text-brand-strong italic">
           <Video className="h-3 w-3 flex-shrink-0" />
@@ -512,6 +561,66 @@ function RecorrenciaRow({ recorrencia }: { recorrencia: RecorrenciaComReservas }
         pending={excluir.isPending}
       />
     </div>
+  )
+}
+
+// ─── Reservas da ocorrência que o card descreve ─────────────────────────────
+
+/** Dia civil (YYYY-MM-DD) de um instante no horário de Brasília (sem horário de verão). */
+function diaSP(ms: number): string {
+  return new Date(ms - 3 * 3_600_000).toISOString().slice(0, 10)
+}
+
+/** "sex 04/12", no horário de Brasília. */
+function diaCurto(ms: number): string {
+  const [, mes, dia] = diaSP(ms).split('-')
+  const dow = new Date(`${diaSP(ms)}T12:00:00Z`).getUTCDay()
+  return `${DIAS[dow].toLowerCase()} ${dia}/${mes}`
+}
+
+/** "agora", "hoje", "amanhã" ou "sex 04/12" — sempre com a data à vista, porque
+ *  "0 reservadas" sem dizer de qual semana fazia o coordenador achar que as
+ *  reservas da reunião de hoje tinham sumido. */
+function rotuloOcorrencia(dataHora: string, emAndamento: boolean): string {
+  if (emAndamento) return 'Agora, em andamento'
+  const ms = new Date(dataHora).getTime()
+  const agora = Date.now()
+  if (diaSP(ms) === diaSP(agora)) return 'Hoje'
+  if (diaSP(ms) === diaSP(agora + 86_400_000)) return 'Amanhã'
+  return `Próxima: ${diaCurto(ms)}`
+}
+
+function ResumoReservas({ recorrencia, coordenadorId }: { recorrencia: RecorrenciaComReservas; coordenadorId: string | null }) {
+  const { capacidade, proxima, proximas_reservas } = recorrencia
+  const vagas = `vaga${capacidade === 1 ? '' : 's'}`
+
+  if (!proxima) {
+    return (
+      <span className="flex items-center gap-1 text-[11.5px] text-ink-muted">
+        <Users className="h-3 w-3" />
+        até {capacidade} {vagas}
+      </span>
+    )
+  }
+
+  const depois = proximas_reservas - proxima.inscritos
+  return (
+    <span className="flex flex-wrap items-center gap-x-1 text-[11.5px] text-ink-muted">
+      <Users className="h-3 w-3" />
+      <span className={cn(proxima.em_andamento && 'font-medium text-accentBlue')}>
+        {rotuloOcorrencia(proxima.data_hora, proxima.em_andamento)}
+      </span>
+      · {proxima.inscritos} reservada{proxima.inscritos === 1 ? '' : 's'} de {capacidade} {vagas}
+      {depois > 0 && <> · +{depois} na semana seguinte</>}
+      {/* Quem reservou (nomes, score) e a presença ficam na Agenda — este card é
+          da configuração do horário. */}
+      <Link
+        to={`/reunioes?aba=agenda&dia=${diaSP(new Date(proxima.data_hora).getTime())}${coordenadorId ? `&coord=${coordenadorId}` : ''}`}
+        className="ml-1 font-medium text-accentBlue hover:underline underline-offset-2"
+      >
+        ver na agenda →
+      </Link>
+    </span>
   )
 }
 

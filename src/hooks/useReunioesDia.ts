@@ -117,8 +117,12 @@ export function statusReuniao(r: ReuniaoCard): EventoStatus {
  *  Interna não conta (a meta é de contato com professor) e reunião de dúvida
  *  também não — é o encontro extra que "não implica em nada". Reunião de grupo
  *  conta como UMA — é um horário da agenda, por mais professores que caibam
- *  nele. Ocorrência de agenda sem reunião gerada conta pela hora: passou, foi. */
-export function placarDoDia(lista: ReuniaoCard[], ocorrencias: { data_hora: string }[], agora: Date = new Date()) {
+ *  nele. Ocorrência de agenda sem reunião gerada conta pela hora: passou, foi.
+ *  Horário aberto sem reserva (`prevista`) não é reunião marcada e não conta. */
+export function placarDoDia(
+  lista: ReuniaoCard[], todasOcorrencias: { data_hora: string; prevista?: boolean }[], agora: Date = new Date(),
+) {
+  const ocorrencias = todasOcorrencias.filter(o => !o.prevista)
   const comProfessor = lista.filter(r => r.tipo_reuniao !== 'interna' && !ehReuniaoDeDuvida(r))
   return {
     comProfessor,
@@ -198,6 +202,7 @@ export function sugerirVinculos(
 
 const REUNIOES_SELECT = `
   id, data, titulo, meet_link, professor_email, status, notas, tipo_reuniao, natureza, pauta, participantes_emails,
+  horarios:agenda_horarios!reuniao_id (meet_link),
   participantes:reuniao_professores (
     id, status, numero, observacao,
     professor:professores (
@@ -228,6 +233,8 @@ type ReuniaoRaw = {
   tipo_reuniao: 'professor' | 'interna' | 'grupo'; pauta: string | null; participantes_emails: string[] | null
   /** Ausente enquanto a 20260770 não estiver aplicada — cai em 'acompanhamento'. */
   natureza: NaturezaReuniao | null
+  /** Horário do portal que gerou a reunião em grupo (vazio nas demais). */
+  horarios: { meet_link: string | null }[] | null
   participantes: ParticipanteRaw[] | null
 }
 
@@ -268,7 +275,11 @@ async function fetchReunioes(coordId: string, inicio: string, fim: string): Prom
     id: r.id,
     data: r.data,
     titulo: r.titulo,
-    meet_link: r.meet_link,
+    // Reunião em grupo nasce sem meet_link (o criar_reuniao_grupo não copia): o
+    // link é o do horário do portal — o mesmo que foi no e-mail de quem reservou.
+    // Sem isso o card do grupo não tinha "Entrar", e o único link à vista era o
+    // da regra, em Configurar agendas.
+    meet_link: r.meet_link ?? r.horarios?.find(h => h.meet_link)?.meet_link ?? null,
     professor_email: r.professor_email,
     status: r.status,
     notas: r.notas,

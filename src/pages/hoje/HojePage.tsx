@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle, ArrowRight, CalendarDays, CheckCircle2, ClipboardList, Hourglass, Inbox, Lock,
@@ -10,6 +11,8 @@ import { useIncidentes, natureza as naturezaDe } from '@/hooks/useIncidentes'
 import { usePendenciasFila } from '@/hooks/usePendencias'
 import { useParaFazer } from '@/hooks/useParaFazer'
 import { useReunioesPeriodo, useReunioesPendentes, isReuniaoGrupo } from '@/hooks/useReunioesDia'
+import { useAgendaReunioesPeriodo, DIAS_JANELA_AGENDAMENTO } from '@/hooks/useAgendas'
+import { DURACAO_GRUPO_MIN } from '@/lib/sugestaoAgenda'
 import { compararPorPrioridade, estaAtrasado, estadoPrazo, normalizarPrioridade } from '@/lib/incidentePrioridade'
 import { ESTAGIO } from '@/lib/centralPendencias'
 import { cn } from '@/lib/utils'
@@ -149,18 +152,117 @@ export function CardIncidentes({ meuId }: { meuId: string | null }) {
 
 function inicioDoDia(): Date { const d = new Date(); d.setHours(0, 0, 0, 0); return d }
 function fimDoDia(): Date { const d = new Date(); d.setHours(23, 59, 59, 999); return d }
+function fimDaJanelaDoPortal(): Date {
+  const d = fimDoDia()
+  d.setDate(d.getDate() + DIAS_JANELA_AGENDAMENTO)
+  return d
+}
+
+/** AAAA-MM-DD no fuso do navegador — o formato do ?dia= da Agenda. */
+function diaLocal(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/** "hoje 16:00", "amanhã 16:00" ou "ter 01/12 16:00". */
+function quandoCurto(iso: string, agora: number): string {
+  const d = new Date(iso)
+  const h = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+  if (diaLocal(d) === diaLocal(new Date(agora))) return `hoje ${h}`
+  if (diaLocal(d) === diaLocal(new Date(agora + 86_400_000))) return `amanhã ${h}`
+  const dia = d.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '').replace(',', '')
+  return `${dia} ${h}`
+}
+
+/**
+ * Hora da visita anterior a esta tela, por pessoa e por navegador. É lida no
+ * começo da visita e regravada logo em seguida: o que foi reservado desde a
+ * visita anterior aparece como novo durante esta. Na primeira visita (ou sem
+ * storage no navegador) volta null e nada é marcado como novo — melhor do que
+ * marcar a semana inteira.
+ */
+function useVisitaAnterior(chave: string): number | null {
+  const [anterior] = useState<number | null>(() => {
+    try {
+      const v = Number(localStorage.getItem(chave))
+      return v > 0 ? v : null
+    } catch {
+      return null
+    }
+  })
+  useEffect(() => {
+    try { localStorage.setItem(chave, String(Date.now())) } catch { /* sem storage: sem marcação de novas */ }
+  }, [chave])
+  return anterior
+}
 
 export function CardReunioes({ meuId }: { meuId: string }) {
   const agora = useAgora()
   const { data: hoje = [], isLoading } = useReunioesPeriodo(meuId, inicioDoDia(), fimDoDia())
   const { data: pendentes = [] } = useReunioesPendentes(meuId)
+  // Reuniões em grupo do coordenador na janela em que o professor reserva —
+  // inclusive as que ninguém reservou ainda (ver `prevista` no useAgendas).
+  const { data: ocorrencias = [] } = useAgendaReunioesPeriodo(meuId, inicioDoDia(), fimDaJanelaDoPortal())
+  const visitaAnterior = useVisitaAnterior(`ktm:hoje-grupo-visto:${meuId}`)
+
   const proximas = [...hoje]
     .sort((a, b) => a.data.localeCompare(b.data))
   const aindaVao = proximas.filter(r => new Date(r.data).getTime() >= agora).length
   const hora = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-  const nomeDa = (r: (typeof hoje)[number]) => isReuniaoGrupo(r)
-    ? `Grupo · ${r.participantes.length} professores`
-    : r.participantes[0]?.professor?.nome ?? r.titulo ?? 'Reunião'
+  const ocorrenciaDaReuniao = new Map(ocorrencias.filter(o => o.reuniao_id).map(o => [o.reuniao_id!, o]))
+  const nomeDa = (r: (typeof hoje)[number]) => {
+    if (!isReuniaoGrupo(r)) return r.participantes[0]?.professor?.nome ?? r.titulo ?? 'Reunião'
+    const o = ocorrenciaDaReuniao.get(r.id)
+    return o ? `Grupo · ${r.participantes.length} de ${o.capacidade} vagas` : `Grupo · ${r.participantes.length} professores`
+  }
+
+  const semana = ocorrencias.filter(o => {
+    const ms = new Date(o.data_hora).getTime()
+    return ms + DURACAO_GRUPO_MIN * 60_000 > agora && ms <= agora + DIAS_JANELA_AGENDAMENTO * 86_400_000
+  })
+  const novasDe = (o: (typeof semana)[number]) => visitaAnterior == null
+    ? []
+    : o.participantes.filter(p => new Date(p.reservado_em).getTime() > visitaAnterior)
+  const totalNovas = semana.reduce((s, o) => s + novasDe(o).length, 0)
+
+  const blocoGrupo = semana.length > 0 ? (
+    <div className="space-y-1 border-t border-line-soft pt-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <p className="label-micro">Em grupo · próximos {DIAS_JANELA_AGENDAMENTO} dias</p>
+        {totalNovas > 0 && (
+          <span className="text-[11px] font-medium text-aviso-okFg">
+            {totalNovas} reserva{totalNovas === 1 ? '' : 's'} nova{totalNovas === 1 ? '' : 's'} desde a última visita
+          </span>
+        )}
+      </div>
+      <ul className="divide-y divide-line-soft">
+        {semana.slice(0, MAX_ITENS).map(o => {
+          const novas = novasDe(o)
+          const n = o.participantes.length
+          return (
+            <li key={o.id}>
+              <Link
+                to={`/reunioes?aba=agenda&dia=${diaLocal(new Date(o.data_hora))}`}
+                title={novas.length ? `Reservaram desde a última visita: ${novas.map(p => p.nome).join(', ')}` : undefined}
+                className="flex items-center justify-between gap-3 py-1.5 hover:text-accentBlue"
+              >
+                <span className="min-w-0 truncate text-[12.5px] text-ink-secondary">{quandoCurto(o.data_hora, agora)}</span>
+                <span className="flex flex-shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-ink-muted">
+                  {novas.length > 0 && (
+                    <span className="rounded-full bg-aviso-okBg px-1.5 py-0.5 font-medium text-aviso-okFg">
+                      +{novas.length} nova{novas.length === 1 ? '' : 's'}
+                    </span>
+                  )}
+                  {n === 0 ? `ninguém ainda · 0 de ${o.capacidade}` : `${n} de ${o.capacidade} vagas`}
+                </span>
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+      {semana.length > MAX_ITENS && <p className="text-[11px] text-ink-muted">e mais {semana.length - MAX_ITENS}</p>}
+    </div>
+  ) : undefined
 
   return (
     <Cartao
@@ -177,6 +279,7 @@ export function CardReunioes({ meuId }: { meuId: string }) {
         })),
         ...proximas.map(r => ({ chave: r.id, texto: nomeDa(r), detalhe: hora(r.data) })),
       ]}
+      extra={blocoGrupo}
     />
   )
 }

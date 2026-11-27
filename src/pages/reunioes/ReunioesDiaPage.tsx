@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   Video, Check, X, Link2, Unlink2, Mail, Sparkles, Pencil, Trash2, Users2,
   Loader2, ChevronLeft, ChevronRight, CalendarDays, User, Users, Plus,
@@ -109,6 +110,21 @@ function statusOcorrencia(o: AgendaOcorrenciaCard): EventoStatus {
   return new Date(o.data_hora) < new Date() ? 'realizada' : 'a_fazer'
 }
 
+/** Reunião em grupo aberta no portal e sem reserva ainda: tracejada e com selo
+ *  próprio, para não parecer reunião marcada. Cores `aviso.*` porque são as
+ *  únicas de destaque com par claro/escuro de verdade. */
+const VISUAL_PREVISTA = {
+  label: 'Aberta para reserva',
+  bloco: 'border border-dashed border-aviso-infoBd bg-aviso-infoBg text-aviso-infoFg',
+  chip:  'bg-aviso-infoBg text-aviso-infoFg',
+  dot:   'border border-aviso-infoFg bg-transparent',
+  bar:   'bg-aviso-infoBd',
+}
+
+function ehPrevista(ev: { tipo: 'reuniao' | 'agenda'; fonte: ReuniaoCard | AgendaOcorrenciaCard }): boolean {
+  return ev.tipo === 'agenda' && (ev.fonte as AgendaOcorrenciaCard).prevista
+}
+
 /** Tag compacta com o score do professor, colorido pela escala. */
 function ScoreTag({ score }: { score: number | null }) {
   const v = scoreVisual(score)
@@ -150,9 +166,24 @@ export function ReunioesDiaPage({ embutido = false }: { embutido?: boolean }) {
     || profile?.is_lider === true
 
   const { data: coordenadores = [] } = useCoordenadores()
-  const [sel, setSel] = useState<string>('')
+  // ?dia=AAAA-MM-DD&coord=<id>: o "ver na agenda" do Configurar agendas abre
+  // direto na reunião. Lidos uma vez e tirados da URL, para não prender a tela.
+  const [params, setParams] = useSearchParams()
+  const [sel, setSel] = useState<string>(() => params.get('coord') ?? '')
   const [modo, setModo] = useState<Modo>('dia')
-  const [dataRef, setDataRef] = useState(() => new Date())
+  const [dataRef, setDataRef] = useState(() => {
+    const dia = params.get('dia')
+    return dia && /^\d{4}-\d{2}-\d{2}$/.test(dia) ? new Date(`${dia}T12:00:00`) : new Date()
+  })
+  useEffect(() => {
+    if (!params.has('dia') && !params.has('coord')) return
+    setParams(p => {
+      const n = new URLSearchParams(p)
+      n.delete('dia')
+      n.delete('coord')
+      return n
+    }, { replace: true })
+  }, [params, setParams])
   const [eventoAberto, setEventoAberto] = useState<EventoGrade | null>(null)
   const [subaba, setSubaba] = useState<Subaba>('agenda')
   const coordId = canSeeAll ? (sel || coordenadores[0]?.id || '') : (profile?.id ?? '')
@@ -598,7 +629,10 @@ function professorDoEvento(reuniao: ReuniaoCard): ParticipanteCard['professor'] 
 }
 
 function rotuloEvento(tipo: 'reuniao' | 'agenda', fonte: ReuniaoCard | AgendaOcorrenciaCard): string {
-  if (tipo === 'agenda') return (fonte as AgendaOcorrenciaCard).titulo
+  if (tipo === 'agenda') {
+    const a = fonte as AgendaOcorrenciaCard
+    return a.prevista ? `Grupo aberto · 0/${a.capacidade}` : a.titulo
+  }
   const r = fonte as ReuniaoCard
   if (r.tipo_reuniao === 'interna') return r.titulo ?? 'Reunião interna'
   if (isReuniaoGrupo(r)) return r.titulo ?? `Grupo · ${r.participantes.length}`
@@ -785,10 +819,12 @@ function SemanaView({ inicioSemana, carregando, lista, listaAgenda, onSelecionar
                 <button
                   key={ev.id}
                   onClick={() => onAbrirEvento(ev)}
-                  title={`${STATUS_VISUAL[ev.status].label} · ${ev.rotulo}`}
+                  title={`${ehPrevista(ev) ? VISUAL_PREVISTA.label : STATUS_VISUAL[ev.status].label} · ${ev.rotulo}`}
                   className={cn(
                     'btn-press absolute flex items-start gap-1 rounded-md px-1.5 py-0.5 text-left text-[10px] leading-tight overflow-hidden hover:opacity-90',
-                    STATUS_VISUAL[ev.status].blocoBg, STATUS_VISUAL[ev.status].blocoText,
+                    ehPrevista(ev)
+                      ? VISUAL_PREVISTA.bloco
+                      : [STATUS_VISUAL[ev.status].blocoBg, STATUS_VISUAL[ev.status].blocoText],
                   )}
                   style={{
                     top: ev.top, height: ev.altura,
@@ -872,13 +908,15 @@ function MesView({ mesRef, inicioGrade, carregando, lista, listaAgenda, onSeleci
                   <button
                     key={ev.id}
                     onClick={e => { e.stopPropagation(); onAbrirEvento(ev) }}
-                    title={`${STATUS_VISUAL[ev.status].label} · ${ev.rotulo}`}
+                    title={`${ehPrevista(ev) ? VISUAL_PREVISTA.label : STATUS_VISUAL[ev.status].label} · ${ev.rotulo}`}
                     className={cn(
                       'btn-press flex items-center gap-1 truncate rounded px-1 py-0.5 text-left text-[10px] leading-tight hover:opacity-90',
-                      STATUS_VISUAL[ev.status].blocoBg, STATUS_VISUAL[ev.status].blocoText,
+                      ehPrevista(ev)
+                        ? VISUAL_PREVISTA.bloco
+                        : [STATUS_VISUAL[ev.status].blocoBg, STATUS_VISUAL[ev.status].blocoText],
                     )}
                   >
-                    <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', STATUS_VISUAL[ev.status].dot)} />
+                    <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', ehPrevista(ev) ? VISUAL_PREVISTA.dot : STATUS_VISUAL[ev.status].dot)} />
                     <span className="truncate">
                       {ev.hora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} {ev.rotulo}
                     </span>
@@ -923,8 +961,8 @@ function EventoPopover({ evento, onClose, onVerDia }: {
             <p className="text-[12px] text-ink-muted capitalize">{data}</p>
             <div className="flex items-center gap-2">
               <p className="text-[15px] font-semibold text-ink tabular-nums">{hora}</p>
-              <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-medium', STATUS_VISUAL[evento.status].chip)}>
-                {STATUS_VISUAL[evento.status].label}
+              <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-medium', ehPrevista(evento) ? VISUAL_PREVISTA.chip : STATUS_VISUAL[evento.status].chip)}>
+                {ehPrevista(evento) ? VISUAL_PREVISTA.label : STATUS_VISUAL[evento.status].label}
               </span>
             </div>
           </div>
@@ -995,7 +1033,9 @@ function EventoPopover({ evento, onClose, onVerDia }: {
           <div className="space-y-2">
             <p className="text-[14px] font-medium text-ink">{agenda.titulo}</p>
             <p className="text-[12px] text-ink-muted">
-              {agenda.participantes.length}/{agenda.capacidade} confirmado{agenda.participantes.length === 1 ? '' : 's'}
+              {agenda.prevista
+                ? `Ninguém reservou ainda · 0 de ${agenda.capacidade} vagas. Os professores reservam pelo portal até o horário começar.`
+                : `${agenda.participantes.length}/${agenda.capacidade} confirmado${agenda.participantes.length === 1 ? '' : 's'}`}
             </p>
             {agenda.participantes.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
@@ -1036,10 +1076,11 @@ function EventoPopover({ evento, onClose, onVerDia }: {
 
 function AgendaOcorrenciaCardView({ ocorrencia }: { ocorrencia: AgendaOcorrenciaCard }) {
   const hora = new Date(ocorrencia.data_hora).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-  const sv = STATUS_VISUAL[statusOcorrencia(ocorrencia)]
+  const prevista = ocorrencia.prevista
+  const sv = prevista ? VISUAL_PREVISTA : STATUS_VISUAL[statusOcorrencia(ocorrencia)]
 
   return (
-    <div className="card-surface relative overflow-hidden p-4 pl-5 space-y-3">
+    <div className={cn('card-surface relative overflow-hidden p-4 pl-5 space-y-3', prevista && 'border-dashed')}>
       <span className={cn('absolute inset-y-0 left-0 w-1', sv.bar)} />
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -1048,10 +1089,17 @@ function AgendaOcorrenciaCardView({ ocorrencia }: { ocorrencia: AgendaOcorrencia
             <span className="text-[12px] text-ink-muted truncate">{ocorrencia.titulo}</span>
             <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-medium', sv.chip)}>{sv.label}</span>
           </div>
-          <span className="flex items-center gap-1 text-[11px] text-ink-muted mt-0.5">
-            <Mail className="h-3 w-3" />
-            {ocorrencia.participantes.length}/{ocorrencia.capacidade} confirmado{ocorrencia.participantes.length === 1 ? '' : 's'}
-          </span>
+          {prevista ? (
+            <span className="flex items-center gap-1 text-[11px] text-ink-muted mt-0.5">
+              <Users className="h-3 w-3" />
+              Ninguém reservou ainda · 0 de {ocorrencia.capacidade} vagas · os professores reservam pelo portal
+            </span>
+          ) : (
+            <span className="flex items-center gap-1 text-[11px] text-ink-muted mt-0.5">
+              <Mail className="h-3 w-3" />
+              {ocorrencia.participantes.length}/{ocorrencia.capacidade} confirmado{ocorrencia.participantes.length === 1 ? '' : 's'}
+            </span>
+          )}
         </div>
 
         {ocorrencia.meet_link && (
@@ -1066,14 +1114,16 @@ function AgendaOcorrenciaCardView({ ocorrencia }: { ocorrencia: AgendaOcorrencia
         )}
       </div>
 
-      <div className="border-t border-line-soft pt-3 flex flex-wrap gap-1.5">
-        {ocorrencia.participantes.map(p => (
-          <span key={p.id} className="inline-flex items-center gap-1.5 rounded-full bg-surface-subtle px-2.5 py-1 text-[12px] text-ink-secondary">
-            <span className={cn('h-1.5 w-1.5 rounded-full', scoreVisual(p.score_atual).dotClass)} />
-            {p.nome}
-          </span>
-        ))}
-      </div>
+      {ocorrencia.participantes.length > 0 && (
+        <div className="border-t border-line-soft pt-3 flex flex-wrap gap-1.5">
+          {ocorrencia.participantes.map(p => (
+            <span key={p.id} className="inline-flex items-center gap-1.5 rounded-full bg-surface-subtle px-2.5 py-1 text-[12px] text-ink-secondary">
+              <span className={cn('h-1.5 w-1.5 rounded-full', scoreVisual(p.score_atual).dotClass)} />
+              {p.nome}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

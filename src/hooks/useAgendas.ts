@@ -1,12 +1,21 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
-import type { Ocorrencia } from '@/lib/sugestaoAgenda'
+import { DURACAO_GRUPO_MIN, type Ocorrencia } from '@/lib/sugestaoAgenda'
 
 export type OcorrenciaComLink = {
   id: string
   data_hora: string
   meet_link: string | null
   inscritos: number
+}
+
+/** A ocorrência que o card do horário descreve: a que está acontecendo agora ou,
+ *  se nenhuma, a próxima. Existe mesmo sem ninguém inscrito — a linha em
+ *  agenda_horarios só nasce na 1ª reserva, e sem ela o card não tinha data. */
+export type ProximaOcorrencia = {
+  data_hora: string
+  inscritos: number
+  em_andamento: boolean
 }
 
 export type RecorrenciaComReservas = {
@@ -16,8 +25,48 @@ export type RecorrenciaComReservas = {
   capacidade: number
   meet_link: string | null
   ativo: boolean
+  /** Reservas confirmadas em todas as ocorrências que ainda não terminaram. */
   proximas_reservas: number
   proximas_ocorrencias: OcorrenciaComLink[]
+  /** null só em horário pausado sem nenhuma ocorrência pela frente. */
+  proxima: ProximaOcorrencia | null
+}
+
+const BR_OFFSET = '-03:00' // Brasil não observa horário de verão desde 2019.
+const DURACAO_GRUPO_MS = DURACAO_GRUPO_MIN * 60_000
+const SEMANA_MS = 7 * 86_400_000
+
+/** Quantos dias à frente o professor consegue reservar. Espelha
+ *  DIAS_JANELA_AGENDAMENTO do teacher-lookup — mudou lá, muda aqui. */
+export const DIAS_JANELA_AGENDAMENTO = 7
+
+/** Primeiro dia civil de Brasília, a partir do instante `ms`, que cai em `diaSemana`
+ *  (meia-noite UTC daquele dia, só para carregar a data). */
+function primeiroDiaSP(diaSemana: number, ms: number): Date {
+  const base = new Date(`${new Date(ms - 3 * 3_600_000).toISOString().slice(0, 10)}T00:00:00Z`)
+  base.setUTCDate(base.getUTCDate() + ((diaSemana - base.getUTCDay() + 7) % 7))
+  return base
+}
+
+/** Instante (ms) da regra no dia civil `dia` de Brasília. */
+function instanteNoDia(dia: Date, hora: string): number {
+  return new Date(`${dia.toISOString().slice(0, 10)}T${hora.slice(0, 5)}:00${BR_OFFSET}`).getTime()
+}
+
+/** Início (ms) da 1ª ocorrência da regra que ainda não terminou — a de hoje conta
+ *  até DURACAO_GRUPO_MIN depois do início, porque é quando o coordenador mais olha. */
+function inicioProximaDaRegra(diaSemana: number, hora: string, agora: number): number {
+  const inicio = instanteNoDia(primeiroDiaSP(diaSemana, agora), hora)
+  return inicio + DURACAO_GRUPO_MS > agora ? inicio : inicio + SEMANA_MS
+}
+
+/** Instantes (ms) em que a regra acontece dentro de (desde, ate]. */
+function instantesDaRegra(diaSemana: number, hora: string, desde: number, ate: number): number[] {
+  const instantes: number[] = []
+  for (let ms = instanteNoDia(primeiroDiaSP(diaSemana, desde), hora); ms <= ate; ms += SEMANA_MS) {
+    if (ms > desde) instantes.push(ms)
+  }
+  return instantes
 }
 
 export type AgendaComRecorrencias = {
@@ -58,25 +107,41 @@ export function useAgendas() {
         ...a,
         recorrencias: (a.recorrencias as Record<string, unknown>[]).map(r => {
           const horarios = r.horarios as { id: string; data_hora: string; meet_link: string | null; inscricoes: { status: string }[] }[]
-          const futuros = horarios
-            .filter(h => new Date(h.data_hora).getTime() > agora)
+          // "Ainda não terminou", não "ainda não começou": com o corte no início,
+          // a reunião sumia da conta no minuto em que começava e o card mostrava
+          // 0 reservadas justo durante ela.
+          const ocorrencias = horarios
+            .filter(h => new Date(h.data_hora).getTime() + DURACAO_GRUPO_MS > agora)
             .sort((x, y) => x.data_hora.localeCompare(y.data_hora))
-          const proximas_reservas = futuros
-            .reduce((soma, h) => soma + h.inscricoes.filter(i => i.status === 'confirmada').length, 0)
+            .map(h => ({
+              id: h.id,
+              data_hora: h.data_hora,
+              meet_link: h.meet_link,
+              inscritos: h.inscricoes.filter(i => i.status === 'confirmada').length,
+            }))
+          const proximas_reservas = ocorrencias.reduce((soma, o) => soma + o.inscritos, 0)
+
+          const ativo = r.ativo as boolean
+          const primeira = ocorrencias[0]
+          const daRegra = ativo ? inicioProximaDaRegra(r.dia_semana as number, r.hora as string, agora) : null
+          let proxima: ProximaOcorrencia | null = null
+          if (primeira && (daRegra === null || new Date(primeira.data_hora).getTime() <= daRegra)) {
+            proxima = { data_hora: primeira.data_hora, inscritos: primeira.inscritos, em_andamento: false }
+          } else if (daRegra !== null) {
+            proxima = { data_hora: new Date(daRegra).toISOString(), inscritos: 0, em_andamento: false }
+          }
+          if (proxima) proxima.em_andamento = new Date(proxima.data_hora).getTime() <= agora
+
           return {
             id: r.id as string,
             dia_semana: r.dia_semana as number,
             hora: r.hora as string,
             capacidade: r.capacidade as number,
             meet_link: r.meet_link as string | null,
-            ativo: r.ativo as boolean,
+            ativo,
             proximas_reservas,
-            proximas_ocorrencias: futuros.map(h => ({
-              id: h.id,
-              data_hora: h.data_hora,
-              meet_link: h.meet_link,
-              inscritos: h.inscricoes.filter(i => i.status === 'confirmada').length,
-            })),
+            proximas_ocorrencias: ocorrencias,
+            proxima,
           }
         }),
       })) as AgendaComRecorrencias[]
@@ -152,13 +217,24 @@ export function useAdicionarRecorrencia() {
   })
 }
 
-/** Edita dia/hora/capacidade/link de uma regra de horário recorrente. O link novo
- *  é propagado às ocorrências futuras já materializadas — assim todas as semanas
- *  daquele horário passam a usar o mesmo link atualizado. */
+/** Edita dia/hora/capacidade/link de uma regra de horário recorrente.
+ *
+ *  O link novo vai para as ocorrências futuras SEM reserva. As que já têm
+ *  professor inscrito ficam no link antigo: foi ele que chegou no e-mail de
+ *  confirmação, e trocar aqui dividia a sala (professor num Meet, coordenador no
+ *  outro). É a mesma regra do create-booking e da migration 20260747 — antes esta
+ *  tela propagava para todas e desfazia as duas.
+ *
+ *  `trocar_nas_reservadas` é a saída para link antigo que parou de funcionar: troca
+ *  em todas, e a coordenação avisa quem reservou (ninguém é avisado sozinho).
+ *  Devolve quantas reuniões ficaram no link antigo e com quantos professores. */
 export function useEditarRecorrencia() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (input: { id: string; dia_semana: number; hora: string; capacidade: number; meet_link: string }) => {
+    mutationFn: async (input: {
+      id: string; dia_semana: number; hora: string; capacidade: number; meet_link: string
+      trocar_nas_reservadas?: boolean
+    }): Promise<{ mantidas: number; professores: number }> => {
       const meetLink = input.meet_link.trim()
       const { error } = await supabase
         .from('agenda_recorrencias')
@@ -171,16 +247,32 @@ export function useEditarRecorrencia() {
         .eq('id', input.id)
       if (error) throw error
 
-      // Propaga o link às ocorrências futuras já criadas desta recorrência.
-      const { error: propErr } = await supabase
+      const { data: futuras, error: e2 } = await supabase
         .from('agenda_horarios')
-        .update({ meet_link: meetLink })
+        .select('id, meet_link, inscricoes:agenda_inscricoes (status)')
         .eq('recorrencia_id', input.id)
         .gt('data_hora', new Date().toISOString())
-      if (propErr) throw propErr
+      if (e2) throw e2
+
+      const desatualizadas = ((futuras ?? []) as { id: string; meet_link: string | null; inscricoes: { status: string }[] }[])
+        .filter(h => h.meet_link !== meetLink)
+        .map(h => ({ id: h.id, reservas: h.inscricoes.filter(i => i.status === 'confirmada').length }))
+      const manter = input.trocar_nas_reservadas ? [] : desatualizadas.filter(h => h.reservas > 0)
+      const trocar = desatualizadas.filter(h => !manter.includes(h)).map(h => h.id)
+
+      if (trocar.length) {
+        const { error: propErr } = await supabase
+          .from('agenda_horarios')
+          .update({ meet_link: meetLink })
+          .in('id', trocar)
+        if (propErr) throw propErr
+      }
+      return { mantidas: manter.length, professores: manter.reduce((s, h) => s + h.reservas, 0) }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['agendas'] })
+      queryClient.invalidateQueries({ queryKey: ['agenda-reunioes-periodo'] })
+      queryClient.invalidateQueries({ queryKey: ['reunioes-periodo'] }) // "Entrar" do card de grupo
     },
   })
 }
@@ -264,7 +356,11 @@ export function useExcluirAgenda() {
 
 // ─── Reuniões de feedback (agendamento) do dia, para um coordenador ─────────
 
-export type ParticipanteAgendaCard = { id: string; nome: string; score_atual: number | null }
+export type ParticipanteAgendaCard = {
+  id: string; nome: string; score_atual: number | null
+  /** Quando o professor reservou (agenda_inscricoes.created_at). */
+  reservado_em: string
+}
 
 export type AgendaOcorrenciaCard = {
   id: string
@@ -276,30 +372,45 @@ export type AgendaOcorrenciaCard = {
    *  preenchido, o card canônico é o de grupo — este é escondido para não duplicar. */
   reuniao_id: string | null
   participantes: ParticipanteAgendaCard[]
+  /** Ocorrência aberta para reserva em que ninguém reservou ainda. Não existe no
+   *  banco (a linha em agenda_horarios só nasce na 1ª reserva, no create-booking):
+   *  é calculada pela regra, dentro da janela em que o professor consegue
+   *  reservar. Sem ela o calendário não mostrava a reunião, e o coordenador não
+   *  tinha onde ver "sexta 04/12 · 0 de 6". Não conta na meta do dia. */
+  prevista: boolean
+}
+
+type RecorrenciaDaAgenda = {
+  id: string
+  dia_semana: number
+  hora: string
+  capacidade: number
+  meet_link: string | null
+  ativo: boolean
+  agenda: { titulo: string; coordenador_id: string | null; ativo: boolean }
 }
 
 async function fetchAgendaOcorrencias(coordId: string, inicio: string, fim: string): Promise<AgendaOcorrenciaCard[]> {
   // Inclui agendas do próprio coordenador + agendas gerais (sem coordenador
   // específico) — antes ficavam de fora do calendário de todo mundo.
-  const { data: recorrencias, error: e1 } = await supabase
+  const { data: recorrenciasRaw, error: e1 } = await supabase
     .from('agenda_recorrencias')
-    .select('id, agenda:agenda_reunioes!inner (titulo, coordenador_id)')
+    .select('id, dia_semana, hora, capacidade, meet_link, ativo, agenda:agenda_reunioes!inner (titulo, coordenador_id, ativo)')
     .or(`coordenador_id.eq.${coordId},coordenador_id.is.null`, { foreignTable: 'agenda' })
   if (e1) throw e1
 
-  const recorrenciaIds = (recorrencias ?? []).map(r => r.id)
+  const recorrencias = (recorrenciasRaw ?? []) as unknown as RecorrenciaDaAgenda[]
+  const recorrenciaIds = recorrencias.map(r => r.id)
   if (!recorrenciaIds.length) return []
 
-  const tituloPorRecorrencia = new Map(
-    (recorrencias ?? []).map(r => [r.id, (r.agenda as unknown as { titulo: string }).titulo]),
-  )
+  const tituloPorRecorrencia = new Map(recorrencias.map(r => [r.id, r.agenda.titulo]))
 
   const { data: horarios, error: e2 } = await supabase
     .from('agenda_horarios')
     .select(`
       id, data_hora, capacidade, meet_link, recorrencia_id, reuniao_id,
       inscricoes:agenda_inscricoes (
-        id, status, email_usado,
+        id, status, email_usado, created_at,
         professor:professores (nome, professor_acompanhamento (score_atual))
       )
     `)
@@ -311,11 +422,11 @@ async function fetchAgendaOcorrencias(coordId: string, inicio: string, fim: stri
 
   type AcompRaw = { score_atual: number | null }
   type InscricaoRaw = {
-    id: string; status: string; email_usado: string
+    id: string; status: string; email_usado: string; created_at: string
     professor: { nome: string; professor_acompanhamento: AcompRaw | AcompRaw[] | null } | null
   }
 
-  return (horarios ?? []).map(h => ({
+  const materializadas: AgendaOcorrenciaCard[] = (horarios ?? []).map(h => ({
     id: h.id,
     data_hora: h.data_hora,
     capacidade: h.capacidade,
@@ -328,9 +439,38 @@ async function fetchAgendaOcorrencias(coordId: string, inicio: string, fim: stri
         const acomp = Array.isArray(i.professor?.professor_acompanhamento)
           ? i.professor?.professor_acompanhamento[0]
           : i.professor?.professor_acompanhamento
-        return { id: i.id, nome: i.professor?.nome ?? i.email_usado, score_atual: acomp?.score_atual ?? null }
+        return {
+          id: i.id, nome: i.professor?.nome ?? i.email_usado, score_atual: acomp?.score_atual ?? null,
+          reservado_em: i.created_at,
+        }
       }),
+    prevista: false,
   }))
+
+  // Ocorrências abertas e ainda sem reserva: mesma janela do portal, (agora, agora
+  // + DIAS_JANELA_AGENDAMENTO]. O que já começou não é mais reservável e, vazio,
+  // não é reunião — fica de fora.
+  const agora = Date.now()
+  const desde = Math.max(agora, new Date(inicio).getTime() - 1)
+  const ate = Math.min(agora + DIAS_JANELA_AGENDAMENTO * 86_400_000, new Date(fim).getTime())
+  const jaExistem = new Set((horarios ?? []).map(h => `${h.recorrencia_id}|${new Date(h.data_hora).getTime()}`))
+  const previstas: AgendaOcorrenciaCard[] = desde >= ate ? [] : recorrencias
+    .filter(r => r.ativo && r.agenda.ativo)
+    .flatMap(r => instantesDaRegra(r.dia_semana, r.hora, desde, ate)
+      .filter(ms => !jaExistem.has(`${r.id}|${ms}`))
+      .map(ms => ({
+        id: `prevista:${r.id}:${ms}`,
+        data_hora: new Date(ms).toISOString(),
+        capacidade: r.capacidade,
+        meet_link: r.meet_link,
+        reuniao_id: null,
+        titulo: r.agenda.titulo,
+        participantes: [],
+        prevista: true,
+      })))
+
+  return [...materializadas, ...previstas]
+    .sort((a, b) => new Date(a.data_hora).getTime() - new Date(b.data_hora).getTime())
 }
 
 /** Reuniões de feedback num intervalo arbitrário (visões de semana/mês da agenda). */
