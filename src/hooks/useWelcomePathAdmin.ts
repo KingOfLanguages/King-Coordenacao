@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { supabase } from '@/lib/supabase'
+import { buscarTudo } from '@/lib/buscarTudo'
 import { invocarFuncao } from '@/lib/invocarFuncao'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -349,11 +350,12 @@ export function useProgressoTodos() {
   return useQuery({
     queryKey: ['wp-admin', 'progresso'],
     queryFn: async (): Promise<ProgressoAdmin[]> => {
-      const { data, error } = await supabase
+      const data = await buscarTudo((de, ate) => supabase
         .from('welcome_path_progresso')
         .select('*')
-      if (error) throw error
-      return (data ?? []) as ProgressoAdmin[]
+        .order('id')
+        .range(de, ate))
+      return data as ProgressoAdmin[]
     },
   })
 }
@@ -381,11 +383,12 @@ export function useRespostasTodas() {
   return useQuery({
     queryKey: ['wp-admin', 'respostas-todas'],
     queryFn: async (): Promise<RespostaResumo[]> => {
-      const { data, error } = await supabase
+      const data = await buscarTudo((de, ate) => supabase
         .from('welcome_path_respostas')
         .select('professor_id, questao_id, tentativa, resposta, correta')
-      if (error) throw error
-      return (data ?? []) as RespostaResumo[]
+        .order('id')
+        .range(de, ate))
+      return data as RespostaResumo[]
     },
   })
 }

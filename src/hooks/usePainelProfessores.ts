@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { buscarTudo } from '@/lib/buscarTudo'
 import {
   calcularPrioridade, nivelPrioridade, INFORME_JANELA, REINCIDENCIA_MIN,
   type NivelPrioridade,
@@ -157,8 +158,8 @@ function usePainelBase() {
     queryKey: ['painel-professores'],
     queryFn: async (): Promise<PainelBase[]> => {
       const desdeInformes = new Date(Date.now() - INFORME_JANELA * 86_400_000).toISOString()
-      const [profRes, infRes] = await Promise.all([
-        supabase
+      const [profs, infRes] = await Promise.all([
+        buscarTudo((de, ate) => supabase
           .from('professores')
           .select(`
             id, kms_id, nome, email, data_ultima_reuniao,
@@ -175,7 +176,9 @@ function usePainelBase() {
           // encerramento vencido (filtro logo abaixo) — para o resto, score e
           // pendências não querem dizer nada enquanto o professor está parado.
           .in('status', ['ativo', 'pausa'])
-          .order('nome'),
+          .order('nome')
+          .order('id')
+          .range(de, ate)),
         supabase
           .from('nexus_incidents')
           .select('professor_id, problem_type')
@@ -183,7 +186,6 @@ function usePainelBase() {
           .not('professor_id', 'is', null)
           .gte('created_at', desdeInformes),
       ])
-      if (profRes.error) throw profRes.error
       if (infRes.error) throw infRes.error
 
       const informesPor = new Map<string, InformeAgg>()
@@ -207,7 +209,7 @@ function usePainelBase() {
         return venceu ? { dias, dataFim: vigente.data_fim } : null
       }
 
-      return (profRes.data ?? []).flatMap((p): PainelBase[] => {
+      return profs.flatMap((p): PainelBase[] => {
         const pausaVencida = pausaVencidaDe(p.pausas as PausaEmbutida[] | null)
 
         // Pausado só entra no painel quando o contato de encerramento venceu.

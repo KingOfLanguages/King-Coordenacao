@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { buscarTudo } from '@/lib/buscarTudo'
 
 /** problem_type que marca um incidente do Nexus como "Mês de Análise".
  *  Fonte única — reusada por useIncidentes e pela tela de Detalhe do Professor. */
@@ -76,12 +77,13 @@ export function useMesAnaliseSugestoes() {
   return useQuery({
     queryKey: ['mes-analise', 'sugestoes'],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const data = await buscarTudo((de, ate) => supabase
         .from('nexus_incidents')
         .select('id, professor_id, teacher_name, coordinator, problem_type, urgency, description, solution, resolved, resolved_at, created_at')
         .in('problem_type', [...MES_ANALISE_TRIGGER_TYPES, PROBLEM_TYPE])
-      if (error) throw error
-      const rows = (data ?? []) as (MesAnaliseIncidente & { problem_type: string })[]
+        .order('id')
+        .range(de, ate))
+      const rows = data as (MesAnaliseIncidente & { problem_type: string })[]
 
       const jaEmAnalise = new Set(
         rows

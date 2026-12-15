@@ -31,6 +31,7 @@
 
 import { serve }        from 'https://deno.land/std@0.208.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { buscarTudo }   from '../_shared/buscarTudo.ts'
 
 // ─── Google Calendar ──────────────────────────────────────────────────────────
 
@@ -381,17 +382,21 @@ serve(async (req) => {
 
   // Professores ativos: base tanto do match por nome quanto do match por e-mail.
   // (status='ativo' ⇔ saiu=false AND pausa=false — mantidos em sincronia por trigger.)
-  const { data: professoresRaw } = await admin
+  const professoresRaw = await buscarTudo<{ id: string; nome: string; email: string | null }>((de, ate) => admin
     .from('professores')
     .select('id, nome, email')
     .eq('saiu',  false)
     .eq('pausa', false)
-  const professores = precomputeProfessores(professoresRaw ?? [])
-  const ativosIds = new Set((professoresRaw ?? []).map(p => p.id))
+    .order('id')
+    .range(de, ate))
+  const professores = precomputeProfessores(professoresRaw)
+  const ativosIds = new Set(professoresRaw.map(p => p.id))
 
-  const { data: emailRows } = await admin
+  const emailRows = await buscarTudo<{ professor_id: string; email: string | null }>((de, ate) => admin
     .from('professor_emails')
     .select('professor_id, email')
+    .order('id')
+    .range(de, ate))
 
   // Índice e-mail → professor_id (lower/trim), SÓ para professores ativos — o
   // match por e-mail resolve para quem está ativo, igual ao match por nome.
@@ -400,11 +405,11 @@ serve(async (req) => {
   //   2. professores.email — e-mail canônico do cadastro/KMS (mantido pelo kms-api-sync);
   //                          fonte primária, então entra por último e vence em conflito.
   const emailToProfessorId: Record<string, string> = {}
-  for (const r of emailRows ?? []) {
+  for (const r of emailRows) {
     const e = r.email?.toLowerCase().trim()
     if (e && ativosIds.has(r.professor_id)) emailToProfessorId[e] = r.professor_id
   }
-  for (const p of (professoresRaw ?? []) as { id: string; email?: string | null }[]) {
+  for (const p of professoresRaw) {
     const e = p.email?.toLowerCase().trim()
     if (e) emailToProfessorId[e] = p.id
   }

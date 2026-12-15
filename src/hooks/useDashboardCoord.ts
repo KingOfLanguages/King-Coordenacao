@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { buscarTudo } from '@/lib/buscarTudo'
 
 export type RealizadaPt = { ts: number; professor_id: string | null }
 export type DashCoordProf = { id: string; data_inicio: string | null }
@@ -20,23 +21,24 @@ export function useDashboardCoord(coordId: string | null) {
     enabled: !!coordId,
     queryFn: async (): Promise<DashboardCoordData> => {
       const desde = new Date(Date.now() - 130 * 864e5).toISOString()
-      const [reunioesRes, profsRes] = await Promise.all([
-        supabase
+      const [reunioes, profsRes] = await Promise.all([
+        buscarTudo((de, ate) => supabase
           .from('reunioes')
           .select('id, data, participantes:reuniao_professores(status, professor_id)')
           .eq('coordenador_id', coordId)
-          .gte('data', desde),
+          .gte('data', desde)
+          .order('id')
+          .range(de, ate)),
         supabase
           .from('professores')
           .select('id, data_inicio')
           .eq('coordenador_id', coordId)
           .eq('status', 'ativo'),
       ])
-      if (reunioesRes.error) throw reunioesRes.error
       if (profsRes.error)    throw profsRes.error
 
       const realizadas: RealizadaPt[] = []
-      for (const r of (reunioesRes.data ?? []) as {
+      for (const r of reunioes as {
         data: string
         participantes?: { status: string; professor_id: string | null }[]
       }[]) {

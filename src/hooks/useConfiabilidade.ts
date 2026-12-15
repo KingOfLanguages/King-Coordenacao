@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { buscarTudo } from '@/lib/buscarTudo'
 import { MES_ANALISE_PROBLEM_TYPE } from '@/hooks/useMesAnalise'
 import { CATEGORIAS_NAO_IMPUTAVEIS } from '@/hooks/useIncidentes'
 import {
@@ -33,12 +34,13 @@ export function useProfessoresBusca() {
   return useQuery({
     queryKey: ['professores', 'busca-confiabilidade'],
     queryFn: async (): Promise<ProfessorBusca[]> => {
-      const { data, error } = await supabase
+      const data = await buscarTudo((de, ate) => supabase
         .from('professores')
         .select('id, nome, email, status, grupo_id')
         .order('nome')
-      if (error) throw error
-      return (data ?? []) as ProfessorBusca[]
+        .order('id')
+        .range(de, ate))
+      return data as ProfessorBusca[]
     },
     staleTime: 10 * 60 * 1000, // o cadastro muda por sync diário
   })

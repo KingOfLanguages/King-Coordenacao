@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { buscarTudo } from '@/lib/buscarTudo'
 import { useAuth } from '@/contexts/AuthContext'
 import { MES_ANALISE_PROBLEM_TYPE } from '@/hooks/useMesAnalise'
 
@@ -265,13 +266,14 @@ export function useIncidentes(enabled = true) {
     queryKey: ['incidentes'],
     enabled,
     queryFn: async () => {
-      const { data, error } = await supabase
+      const data = await buscarTudo((de, ate) => supabase
         .from('nexus_incidents')
         .select(SELECT_INCIDENTE)
         .neq('problem_type', PROBLEM_TYPE_MES_ANALISE)
         .order('created_at', { ascending: false })
-      if (error) throw error
-      return (data ?? []).map(normalizarIncidente)
+        .order('id')
+        .range(de, ate))
+      return data.map(normalizarIncidente)
     },
   })
 }

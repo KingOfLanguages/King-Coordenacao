@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { buscarTudo } from '@/lib/buscarTudo'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Disparo de e-mails em massa (Edge Function enviar-email-massa).
@@ -104,10 +105,14 @@ export function useEmailCarencia(enabled = true) {
     queryKey: ['email-carencia'],
     enabled,
     queryFn: async (): Promise<Map<string, CarenciaEmail>> => {
-      const { data, error } = await supabase.rpc('email_trava')
-      if (error) return new Map()
+      let data: unknown[]
+      try {
+        data = await buscarTudo((de, ate) => supabase.rpc('email_trava').order('professor_id').range(de, ate))
+      } catch {
+        return new Map()
+      }
       return new Map(
-        ((data ?? []) as ({ professor_id: string } & CarenciaEmail)[])
+        (data as ({ professor_id: string } & CarenciaEmail)[])
           .map(c => [c.professor_id, {
             ultimo_envio: c.ultimo_envio, ultima_reuniao: c.ultima_reuniao, libera_em: c.libera_em, motivo: c.motivo,
           }]),

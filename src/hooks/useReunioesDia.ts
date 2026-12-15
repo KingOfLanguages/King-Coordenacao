@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { buscarTudo } from '@/lib/buscarTudo'
 import { useAuth } from '@/contexts/AuthContext'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -263,15 +264,16 @@ function mapParticipante(p: ParticipanteRaw): ParticipanteCard {
 }
 
 async function fetchReunioes(coordId: string, inicio: string, fim: string): Promise<ReuniaoCard[]> {
-  const { data, error } = await supabase
+  const data = await buscarTudo((de, ate) => supabase
     .from('reunioes')
     .select(REUNIOES_SELECT)
     .eq('coordenador_id', coordId)
     .gte('data', inicio)
     .lte('data', fim)
     .order('data')
-  if (error) throw error
-  return ((data ?? []) as unknown as ReuniaoRaw[]).map(r => ({
+    .order('id')
+    .range(de, ate))
+  return (data as unknown as ReuniaoRaw[]).map(r => ({
     id: r.id,
     data: r.data,
     titulo: r.titulo,
@@ -328,15 +330,16 @@ export function useDadosVinculo() {
   return useQuery({
     queryKey: ['dados-vinculo'],
     queryFn: async () => {
-      const [profsRes, emailsRes] = await Promise.all([
-        supabase.from('professores').select('id, nome, data_inicio, email').eq('status', 'ativo').order('nome'),
-        supabase.from('professor_emails').select('professor_id, email'),
+      const [profs, emails] = await Promise.all([
+        buscarTudo((de, ate) => supabase
+          .from('professores').select('id, nome, data_inicio, email')
+          .eq('status', 'ativo').order('nome').order('id').range(de, ate)),
+        buscarTudo((de, ate) => supabase
+          .from('professor_emails').select('professor_id, email').order('id').range(de, ate)),
       ])
-      if (profsRes.error)  throw profsRes.error
-      if (emailsRes.error) throw emailsRes.error
       return {
-        profs:  (profsRes.data  ?? []) as ProfVinculo[],
-        emails: (emailsRes.data ?? []) as { professor_id: string; email: string }[],
+        profs:  profs as ProfVinculo[],
+        emails: emails as { professor_id: string; email: string }[],
       }
     },
     staleTime: 5 * 60 * 1000,

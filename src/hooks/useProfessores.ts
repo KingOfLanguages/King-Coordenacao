@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { buscarTudo } from '@/lib/buscarTudo'
 import type { Professor } from '@/types'
 
 // ─── Basic list ───────────────────────────────────────────────────────────────
@@ -8,11 +9,12 @@ export function useProfessores() {
   return useQuery({
     queryKey: ['professores'],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const data = await buscarTudo((de, ate) => supabase
         .from('professores')
         .select('*')
         .order('nome')
-      if (error) throw error
+        .order('id')
+        .range(de, ate))
       return data as Professor[]
     },
   })
@@ -22,13 +24,14 @@ export function useProfessoresAtivos() {
   return useQuery({
     queryKey: ['professores', 'ativos'],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const data = await buscarTudo((de, ate) => supabase
         .from('professores')
         .select('*')
         .eq('saiu', false)
         .eq('pausa', false)
         .order('nome')
-      if (error) throw error
+        .order('id')
+        .range(de, ate))
       return data as Professor[]
     },
   })
@@ -46,7 +49,7 @@ export function useProfessoresComContadores() {
   return useQuery({
     queryKey: ['professores', 'contadores'],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const data = await buscarTudo((de, ate) => supabase
         .from('professores')
         .select(`
           *,
@@ -57,9 +60,10 @@ export function useProfessoresComContadores() {
         .eq('saiu', false)
         .eq('pausa', false)
         .order('nome')
-      if (error) throw error
+        .order('id')
+        .range(de, ate))
 
-      return (data ?? []).map(p => {
+      return data.map(p => {
         const obs = (p.observacoes ?? []) as { id: string; tipo: string }[]
         return {
           ...p,

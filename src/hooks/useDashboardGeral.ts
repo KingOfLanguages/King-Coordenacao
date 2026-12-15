@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { buscarTudo } from '@/lib/buscarTudo'
 import { mesesDeCasa } from '@/lib/utils'
 
 // ─── Fetch ──────────────────────────────────────────────────────────────────
@@ -29,9 +30,11 @@ export function useDashboardGeralProfessores() {
   return useQuery({
     queryKey: ['dashboard-geral', 'professores'],
     queryFn: async () => {
-      const { data, error } = await supabase.rpc('dashboard_geral_professores')
-      if (error) throw error
-      return (data ?? []) as ProfessorGeralRow[]
+      const data = await buscarTudo((de, ate) => supabase
+        .rpc('dashboard_geral_professores')
+        .order('professor_id')
+        .range(de, ate))
+      return data as ProfessorGeralRow[]
     },
   })
 }
@@ -79,9 +82,15 @@ export function useDashboardGeralMovimento() {
   return useQuery({
     queryKey: ['dashboard-geral', 'movimento'],
     queryFn: async () => {
-      const { data, error } = await supabase.rpc('dashboard_geral_movimento_professores')
-      if (error) throw error
-      return (data ?? []) as MovimentoRow[]
+      // Sem id na resposta: quem empata nas três colunas é linha igual, então a
+      // página pode cortar no meio do empate sem mudar a contagem.
+      const data = await buscarTudo((de, ate) => supabase
+        .rpc('dashboard_geral_movimento_professores')
+        .order('data')
+        .order('tipo')
+        .order('grupo_id')
+        .range(de, ate))
+      return data as MovimentoRow[]
     },
   })
 }
@@ -99,12 +108,13 @@ export function useDashboardGeralMetaProfessores() {
   return useQuery({
     queryKey: ['dashboard-geral', 'meta-professores'],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const data = await buscarTudo((de, ate) => supabase
         .from('professores')
         .select('data_inicio, grupo_id')
         .eq('status', 'ativo')
-      if (error) throw error
-      return (data ?? []) as MetaProfRow[]
+        .order('id')
+        .range(de, ate))
+      return data as MetaProfRow[]
     },
   })
 }
