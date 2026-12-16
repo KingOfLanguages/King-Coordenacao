@@ -29,9 +29,10 @@ import { cn, whatsappLink } from '@/lib/utils'
 import { Abas } from '@/components/ui/abas'
 import { baixarXlsx, dataHoraXlsx, diaXlsx, type LinhaXlsx } from '@/lib/exportarXlsx'
 import { BotaoExportar } from '@/components/acompanhamento/BotaoExportar'
+import { LembretesLancamento } from './LembretesLancamento'
 
 type Aba = 'todos' | EstagioNum
-type Vista = 'fila' | 'bloqueadas'
+type Vista = 'fila' | 'bloqueadas' | 'lembretes'
 type Ordem = 'dias' | 'pendencias' | 'alunos' | 'nome'
 
 const TODOS = 'todos'
@@ -204,7 +205,7 @@ export function CentralPendenciasPage({ embutido = false }: { embutido?: boolean
         </div>
 
         <div className="flex items-center gap-2">
-          <BotaoExportar total={isLoading ? 0 : paraExportar.length} onExportar={exportar} />
+          {vista !== 'lembretes' && <BotaoExportar total={isLoading ? 0 : paraExportar.length} onExportar={exportar} />}
           <button
             onClick={() => refetch()}
             disabled={isFetching}
@@ -217,7 +218,7 @@ export function CentralPendenciasPage({ embutido = false }: { embutido?: boolean
       </header>
 
       {/* ── Alternância: fila operacional × board de agendas bloqueadas ── */}
-      <Abas<'fila' | 'bloqueadas'>
+      <Abas<Vista>
         ariaLabel="Vista"
         tamanho="sm"
         valor={vista}
@@ -225,6 +226,8 @@ export function CentralPendenciasPage({ embutido = false }: { embutido?: boolean
         abas={[
           { id: 'fila', label: 'Fila' },
           { id: 'bloqueadas', label: 'Agendas bloqueadas', n: kpis.bloqueados, alerta: true },
+          // Só quem trabalha a fila: a RLS das tabelas do lembrete é a mesma lista.
+          ...(podeAgir ? [{ id: 'lembretes' as const, label: 'Lembretes por e-mail' }] : []),
         ]}
       />
 
@@ -351,8 +354,10 @@ export function CentralPendenciasPage({ embutido = false }: { embutido?: boolean
         decisão, mas se houver bloqueio por outro motivo (ex.: desligamento) ele permanece.
       </p>
       </>
-      ) : (
+      ) : vista === 'bloqueadas' ? (
         <BloqueadasBoard fila={baseGrupo} podeAgir={podeAgir} />
+      ) : (
+        <LembretesLancamento />
       )}
 
       {sel && <DetalheDialog ep={sel} onClose={() => setSel(null)} />}
