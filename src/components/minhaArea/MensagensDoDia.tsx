@@ -10,7 +10,7 @@ import { useCoordenadores } from '@/hooks/useAcompanhamento'
 import { montarMensagemContato, montarAssuntoContato } from '@/lib/mensagemContato'
 import { linkAgendamentoPublico } from '@/lib/portal'
 import { ESTAGIO } from '@/lib/centralPendencias'
-import { useEmailCarencia, textoCarencia, diaMes } from '@/hooks/useEnviarEmailMassa'
+import { useEmailCarencia, textoCarencia, liberaCarencia, diaMes } from '@/hooks/useEnviarEmailMassa'
 import { useAuth } from '@/contexts/AuthContext'
 import { cn } from '@/lib/utils'
 import {
@@ -24,10 +24,11 @@ import {
 // do topo da lista Para fazer da Minha Área. Mesmas regras e mesma mensagem;
 // o layout virou linhas, e o bloco se recolhe sozinho quando a lista acaba.
 //
-// Carência de e-mail (reunião nos últimos 30 dias ou e-mail nos últimos 15): a
-// lista normal já não traz esses professores; nas linhas de pendência, que
-// continuam entrando, o botão de e-mail fica travado e o WhatsApp segue livre. Quem recebe convite por um
-// disparo em massa depois de entrar na lista sai marcado como enviado.
+// Carência de e-mail (reunião nos últimos 30 dias, e-mail nos últimos 15 ou
+// ainda na trilha): a lista normal já não traz esses professores; nas linhas de
+// pendência, que continuam entrando, o botão de e-mail fica travado e o WhatsApp
+// segue livre. Quem recebe convite por um disparo em massa depois de entrar na
+// lista sai marcado como enviado.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function MensagensDoDia() {
@@ -192,7 +193,8 @@ export function MensagensDoDia() {
                       className="inline-flex items-center gap-1 rounded-full bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium text-ink-muted"
                     >
                       <MailCheck className="h-2.5 w-2.5" />
-                      não pode receber e-mail até {diaMes(carencia.get(c.professor_id)!.libera_em)} · use o WhatsApp
+                      {carencia.get(c.professor_id)!.trilha ? 'na trilha' : 'não pode receber e-mail'}
+                      {' · '}{liberaCarencia(carencia.get(c.professor_id)!)} · use o WhatsApp
                     </span>
                   )}
                   {c.origem !== 'normal' && c.estagio && !c.enviado && (

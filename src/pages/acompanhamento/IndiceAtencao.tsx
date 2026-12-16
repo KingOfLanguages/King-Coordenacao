@@ -24,7 +24,7 @@ import { cn } from '@/lib/utils'
 import { useCanView } from '@/hooks/usePagePermissions'
 import { PainelEmail } from '@/components/acompanhamento/PainelEmail'
 import {
-  useEmailCarencia, textoCarencia, motivoCarencia, diaMes, quandoLibera, REGRA_CARENCIA,
+  useEmailCarencia, textoCarencia, motivoCarencia, liberaCarencia, REGRA_CARENCIA,
   CARENCIA_EMAIL_DIAS, CARENCIA_REUNIAO_DIAS, type CarenciaEmail,
 } from '@/hooks/useEnviarEmailMassa'
 
@@ -256,7 +256,7 @@ function linhaXlsx(r: PainelProfessor, carencia: Map<string, CarenciaEmail> | nu
     ...(carencia && {
       'E-mail': r.email,
       'Pode receber e-mail': !r.email ? 'Sem e-mail' : c ? `Não (${motivoCarencia(c)})` : 'Sim',
-      'E-mail libera em': c ? diaXlsx(c.libera_em) : null,
+      'E-mail libera em': !c ? null : c.libera_em ? diaXlsx(c.libera_em) : 'Ao concluir a trilha',
     }),
     Score: r.score_atual,
     'Faixa de score': r.score_atual != null ? bucketFor(r.score_atual)?.label : null,
@@ -1037,12 +1037,12 @@ const FAIXA_EMAIL: {
   {
     id: 'pode', label: 'Podem receber', icone: CheckCircle2,
     cls: 'bg-urg-lowBg text-urg-lowFg', ativoCls: 'ring-2 ring-urg-lowFg/50',
-    title: `Têm e-mail, sem reunião nos últimos ${CARENCIA_REUNIAO_DIAS} dias e sem e-mail nos últimos ${CARENCIA_EMAIL_DIAS}.`,
+    title: `Têm e-mail, sem reunião nos últimos ${CARENCIA_REUNIAO_DIAS} dias, sem e-mail nos últimos ${CARENCIA_EMAIL_DIAS} e fora da trilha.`,
   },
   {
     id: 'nao_pode', label: 'Não podem agora', icone: Clock,
     cls: 'bg-aviso-warnBg text-aviso-warnFg', ativoCls: 'ring-2 ring-aviso-warnBd',
-    title: `Tiveram reunião nos últimos ${CARENCIA_REUNIAO_DIAS} dias ou receberam e-mail nos últimos ${CARENCIA_EMAIL_DIAS}. A coluna E-mail mostra o motivo e quando cada um libera.`,
+    title: `Tiveram reunião nos últimos ${CARENCIA_REUNIAO_DIAS} dias, receberam e-mail nos últimos ${CARENCIA_EMAIL_DIAS} ou ainda estão na trilha. A coluna E-mail mostra o motivo e quando cada um libera.`,
   },
   {
     id: 'sem', label: 'Sem e-mail', icone: MailX,
@@ -1104,10 +1104,12 @@ function CelulaEmail({ temEmail, carencia }: { temEmail: boolean; carencia?: Car
   return (
     <div title={textoCarencia(carencia)}>
       <span className="inline-flex items-center gap-1 rounded-full bg-aviso-warnBg text-aviso-warnFg px-2 py-0.5 text-[10.5px] font-medium">
-        <Clock className="h-3 w-3" /> Não pode receber
+        <Clock className="h-3 w-3" /> {carencia.trilha ? 'Na trilha' : 'Não pode receber'}
       </span>
       <div className="mt-0.5 text-[11px] text-ink-muted tabular-nums">
-        {motivoCarencia(carencia)} · libera {diaMes(carencia.libera_em)} ({quandoLibera(carencia.libera_em)})
+        {carencia.trilha
+          ? `${carencia.trilha.feitas} de ${carencia.trilha.total} etapas`
+          : motivoCarencia(carencia)} · {liberaCarencia(carencia)}
       </div>
     </div>
   )

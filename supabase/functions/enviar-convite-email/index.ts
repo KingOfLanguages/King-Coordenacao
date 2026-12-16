@@ -23,6 +23,10 @@
 // email_disparos (origem 'mensagens_do_dia'), que é de onde os 15 dias são
 // contados; fora do limite de 200/dia do sistema de disparo.
 //
+// Quem ainda está no Welcome Path também não recebe (wp_trilha_aberta, migration
+// 20260819). Aqui só chegam as linhas de pendência de lançamento: a lista normal
+// já não traz esse professor.
+//
 // Secrets: BREVO_API_KEY, BREVO_FROM_EMAIL, BREVO_FROM_NAME (mesmos das outras fns)
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -185,6 +189,21 @@ serve(async (req) => {
     if (markErr) console.error('[enviar-convite-email] falhou ao marcar contato já convidado:', markErr.message)
     console.log(`[enviar-convite-email] ↺ ${nome}: já convidado por e-mail em ${emCarencia.ultimo_envio}`)
     return json({ enviado: false, ja_convidado: true, em: emCarencia.ultimo_envio })
+  }
+
+  // ── 3c. Ainda na trilha: não recebe convite até concluir (falha fechada) ─────
+  const { data: trilha, error: triErr } = await admin
+    .rpc('wp_trilha_aberta', { p_professor_ids: [contato.professor_id] })
+  if (triErr) {
+    console.error('[enviar-convite-email] erro ao conferir a trilha:', triErr.message)
+    return json({ error: 'Não consegui conferir se este professor ainda está na trilha — nada foi enviado. Tente de novo.' }, 503)
+  }
+  const naTrilha = ((trilha ?? []) as { etapas_feitas: number; etapas_total: number }[])[0]
+  if (naTrilha) {
+    console.log(`[enviar-convite-email] ⏸ ${nome}: ainda na trilha (${naTrilha.etapas_feitas}/${naTrilha.etapas_total})`)
+    return json({
+      error: `${nome} ainda está na trilha (${naTrilha.etapas_feitas} de ${naTrilha.etapas_total} etapas). O e-mail fica liberado quando concluir — até lá, só pelo WhatsApp.`,
+    }, 409)
   }
 
   if (emCarencia) {

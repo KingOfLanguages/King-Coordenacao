@@ -11,6 +11,7 @@ import { useOpcoesAgendamento, useDeclararNaoFezReuniao } from '@/hooks/usePorta
 import { useTeacherLookup, type AgendaDisponivel as AgendaDisponivelType } from '@/hooks/useTeacherLookup'
 import { useBookMeeting, type ReuniaoConfirmada } from '@/hooks/useBookMeeting'
 import { OpcoesPortal } from '@/pages/agendamentos/OpcoesPortal'
+import { TrilhaPendente } from '@/pages/agendamentos/TrilhaPendente'
 import { AgendaDisponivel } from '@/pages/agendamentos/AgendaDisponivel'
 import { Confirmacao } from '@/pages/agendamentos/Confirmacao'
 import { IdentificacaoAgendamento } from '@/pages/agendamentos/IdentificacaoAgendamento'
@@ -125,15 +126,22 @@ export function Home() {
             <p className="text-[13px] text-ink-muted">Carregando…</p>
           ) : resultado ? (
             <div className="flex w-full flex-col items-center gap-4">
-              <OpcoesPortal
-                professorNome={resultado.professor.nome}
-                kingsCircle={!!resultado.professor.kingsCircle}
-                resultado={resultado}
-                onEscolherGrupo={handleEscolherGrupo}
-                carregandoGrupo={teacherLookup.isPending}
-                pendingDeclarar={declararNaoFez.isPending}
-                onDeclararNaoFez={handleDeclararNaoFez}
-              />
+              {resultado.trilhaPendente ? (
+                <TrilhaPendente
+                  professorNome={resultado.professor.nome}
+                  trilha={resultado.trilhaPendente}
+                />
+              ) : (
+                <OpcoesPortal
+                  professorNome={resultado.professor.nome}
+                  kingsCircle={!!resultado.professor.kingsCircle}
+                  resultado={resultado}
+                  onEscolherGrupo={handleEscolherGrupo}
+                  carregandoGrupo={teacherLookup.isPending}
+                  pendingDeclarar={declararNaoFez.isPending}
+                  onDeclararNaoFez={handleDeclararNaoFez}
+                />
+              )}
               <button
                 type="button"
                 onClick={() => void handleSair()}

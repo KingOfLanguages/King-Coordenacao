@@ -37,6 +37,10 @@ export type CoberturaPortal = {
   fim: string
 }
 
+/** Ainda está fazendo o Welcome Path (20260819): nenhuma agenda é oferecida até
+ *  concluir. Conta só as etapas obrigatórias. */
+export type TrilhaPendente = { feitas: number; total: number }
+
 export type PortalLookupResult = {
   /** `kingsCircle` desde 20260802: membro recebe as boas-vindas VIP. */
   professor: { id: string; nome: string; kingsCircle?: boolean }
@@ -49,6 +53,8 @@ export type PortalLookupResult = {
   avisoAgendamentoRecente: AvisoAgendamentoRecente | null
   /** Ausente se a function do servidor for de antes da 20260814. */
   cobertura?: CoberturaPortal | null
+  /** Ausente se a function do servidor for de antes da 20260819. */
+  trilhaPendente?: TrilhaPendente | null
 }
 
 /**

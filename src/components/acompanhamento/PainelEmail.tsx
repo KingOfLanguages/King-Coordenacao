@@ -260,7 +260,7 @@ export function PainelEmail({ aberto, onFechar, destinatarios, semEmail, emCaren
             {emCarencia > 0 && (
               <p className="flex items-start gap-1.5 text-[11.5px] text-aviso-warnFg">
                 <Clock className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
-                {emCarencia} selecionado(s) não podem receber e-mail agora (reunião ou e-mail recente) — ficam de fora.
+                {emCarencia} selecionado(s) não podem receber e-mail agora (reunião ou e-mail recente, ou ainda na trilha) — ficam de fora.
               </p>
             )}
 
@@ -411,7 +411,7 @@ function PainelResultado({ resultado, onFechar }: { resultado: RespostaDisparo; 
               <span className={cn('flex-shrink-0 text-[11px] font-medium', p.status === 'falha' ? 'text-urg-highFg' : 'text-ink-muted')}>
                 {p.status === 'sem_email' ? 'sem e-mail'
                   : p.status === 'inativo' ? 'não está mais ativo'
-                  : p.status === 'carencia' ? `não pode receber${p.libera_em ? ` · libera ${diaMes(p.libera_em)}` : ''}`
+                  : p.status === 'carencia' ? p.motivo === 'trilha' ? 'ainda na trilha' : `não pode receber${p.libera_em ? ` · libera ${diaMes(p.libera_em)}` : ''}`
                   : 'falha'}
               </span>
             </li>

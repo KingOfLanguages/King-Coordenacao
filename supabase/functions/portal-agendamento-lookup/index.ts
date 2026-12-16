@@ -68,6 +68,13 @@
 // errado do que a tela sem nenhuma opção. Mas tendo pelo menos um com o link, só
 // os que têm aparecem: a agenda de quem viajou ninguém vai atender.
 //
+// ── Trilha aberta (20260819) ────────────────────────────────────────────────
+// Quem foi liberado no Welcome Path e ainda não concluiu não marca reunião: a
+// resposta vem sem NENHUM link, com `trilhaPendente` para a tela dizer quantas
+// etapas faltam e mandar de volta para a trilha. Pedido do RH em 16/12/2026.
+// Quem nunca foi liberado, quem foi dispensado e quem já concluiu não muda. A
+// regra mora no banco, em wp_trilha_aberta().
+//
 // ── Contrato ─────────────────────────────────────────────────────────────────
 //   POST /functions/v1/portal-agendamento-lookup
 //   Body: { "token": "<sessão do portal-identidade>" }  → 401 sem sessão válida
@@ -95,6 +102,8 @@
 //       substituto:  { id, nome },     // = substitutos[0], mantido por compatibilidade
 //       fim: string,                   // último dia, YYYY-MM-DD
 //     } | null,
+//     // Preenchido = está na trilha: `opcoes` vem toda vazia e `coordenador`, null.
+//     trilhaPendente: { feitas: number, total: number } | null,
 //   }
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -151,9 +160,14 @@ function montarAgendas(titular: Atendente, atendentes: Atendente[]): Agenda[] {
   return escolhidos.map(a => ({ coordenador: { id: a.id, nome: a.nome }, link: a.link as string }))
 }
 
+type TrilhaPendente = { feitas: number; total: number }
+
 /** Resposta sem nenhuma opção — usada nos cortes antes de resolver o coordenador. */
-function semOpcoes(professorTela: unknown) {
-  return { professor: professorTela, coordenador: null, opcoes: OPCOES_VAZIAS, avisoAgendamentoRecente: null, cobertura: null }
+function semOpcoes(professorTela: unknown, trilhaPendente: TrilhaPendente | null = null) {
+  return {
+    professor: professorTela, coordenador: null, opcoes: OPCOES_VAZIAS,
+    avisoAgendamentoRecente: null, cobertura: null, trilhaPendente,
+  }
 }
 
 serve(async (req) => {
@@ -184,6 +198,17 @@ serve(async (req) => {
   const nomeExibicao = semSufixoInicio(professor.nome)
   // `kingsCircle`: a tela recebe o membro do King's Circle com as boas-vindas VIP.
   const professorTela = { id: professor.id, nome: nomeExibicao, kingsCircle: professor.kings_circle === true }
+
+  // ── 2. Ainda na trilha? Então nenhuma agenda sai daqui ───────────────────────
+  // Se a consulta falhar, segue sem travar: este portal é de todos os
+  // professores, e um erro nosso não pode fechar a agenda de quem já é de casa.
+  const { data: trilha, error: errTrilha } = await admin
+    .rpc('wp_trilha_aberta', { p_professor_ids: [professor.id] })
+  if (errTrilha) console.error('[portal-agendamento-lookup] wp_trilha_aberta:', errTrilha.message)
+  const aberta = ((trilha ?? []) as { etapas_feitas: number; etapas_total: number }[])[0]
+  if (aberta) {
+    return json(semOpcoes(professorTela, { feitas: aberta.etapas_feitas, total: aberta.etapas_total }))
+  }
 
   if (!professor.coordenador_id) {
     return json(semOpcoes(professorTela))
@@ -346,5 +371,6 @@ serve(async (req) => {
           fim: cobertura.fim,
         }
       : null,
+    trilhaPendente: null,
   })
 })

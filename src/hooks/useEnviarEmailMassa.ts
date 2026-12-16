@@ -14,8 +14,8 @@ import { buscarTudo } from '@/lib/buscarTudo'
 // 'inativo' = a Edge Function barrou no envio porque o professor já não está
 // ativo/pausado. A lista da tela só traz ativos, mas o status pode virar entre
 // carregar a página e clicar em enviar — quem decide é o servidor.
-// 'carencia' = teve reunião nos últimos 30 dias ou recebeu e-mail nos últimos
-// 15 (ver useEmailCarencia).
+// 'carencia' = teve reunião nos últimos 30 dias, recebeu e-mail nos últimos 15
+// ou ainda está na trilha (ver useEmailCarencia).
 export type StatusDisparo = 'enviado' | 'falha' | 'sem_email' | 'inativo' | 'carencia'
 
 export interface MensagemAlvo {
@@ -31,6 +31,8 @@ export interface ResultadoDisparo {
   erro?: string | null
   /** Só em 'carencia': dia (YYYY-MM-DD) em que volta a poder receber. */
   libera_em?: string
+  /** Só em 'carencia': 'trilha' = ainda no Welcome Path, sem data para liberar. */
+  motivo?: 'trilha'
 }
 
 export interface RespostaDisparo {
@@ -83,7 +85,7 @@ export function useEnviarEmailMassa() {
   })
 }
 
-// ─── Carência: 30 dias da reunião, 15 do último e-mail ───────────────────────
+// ─── Carência: 30 dias da reunião, 15 do último e-mail, trilha aberta ────────
 
 /** Espelham a função email_trava() do banco (migrations 20260787 e 20260813) —
  *  aqui só para o texto da tela. Quem manda é o banco. */
@@ -93,8 +95,18 @@ export const CARENCIA_EMAIL_DIAS = 15
 export interface CarenciaEmail {
   ultimo_envio: string | null     // ISO do último e-mail, se foi nos últimos 15 dias
   ultima_reuniao: string | null   // YYYY-MM-DD da última reunião, se foi nos últimos 30 dias
-  libera_em: string               // YYYY-MM-DD — primeiro dia em que pode receber de novo
-  motivo: 'reuniao' | 'email'     // o que segura até libera_em
+  libera_em: string | null        // YYYY-MM-DD — primeiro dia em que pode receber de novo; null na trilha
+  motivo: 'reuniao' | 'email' | 'trilha'  // o que segura até libera_em (ou até concluir a trilha)
+  trilha: { feitas: number; total: number } | null  // etapas, se ainda está no Welcome Path
+}
+
+/** Lê uma RPC inteira; se falhar, vazio. */
+async function rpcTolerante<T>(nome: string): Promise<T[]> {
+  try {
+    return await buscarTudo((de, ate) => supabase.rpc(nome).order('professor_id').range(de, ate)) as T[]
+  } catch {
+    return []
+  }
 }
 
 /** Professores que não podem receber e-mail agora, por professor_id.
@@ -105,18 +117,23 @@ export function useEmailCarencia(enabled = true) {
     queryKey: ['email-carencia'],
     enabled,
     queryFn: async (): Promise<Map<string, CarenciaEmail>> => {
-      let data: unknown[]
-      try {
-        data = await buscarTudo((de, ate) => supabase.rpc('email_trava').order('professor_id').range(de, ate))
-      } catch {
-        return new Map()
+      const [travas, trilhas] = await Promise.all([
+        rpcTolerante<{ professor_id: string } & Omit<CarenciaEmail, 'trilha'>>('email_trava'),
+        rpcTolerante<{ professor_id: string; etapas_feitas: number; etapas_total: number }>('wp_trilha_aberta'),
+      ])
+      const mapa = new Map<string, CarenciaEmail>(travas.map(c => [c.professor_id, {
+        ultimo_envio: c.ultimo_envio, ultima_reuniao: c.ultima_reuniao,
+        libera_em: c.libera_em, motivo: c.motivo, trilha: null,
+      }]))
+      // A trilha vence a data: mesmo passado o prazo do e-mail, só libera ao concluir.
+      for (const t of trilhas) {
+        const c = mapa.get(t.professor_id)
+        mapa.set(t.professor_id, {
+          ultimo_envio: c?.ultimo_envio ?? null, ultima_reuniao: c?.ultima_reuniao ?? null,
+          libera_em: null, motivo: 'trilha', trilha: { feitas: t.etapas_feitas, total: t.etapas_total },
+        })
       }
-      return new Map(
-        (data as ({ professor_id: string } & CarenciaEmail)[])
-          .map(c => [c.professor_id, {
-            ultimo_envio: c.ultimo_envio, ultima_reuniao: c.ultima_reuniao, libera_em: c.libera_em, motivo: c.motivo,
-          }]),
-      )
+      return mapa
     },
     staleTime: 60_000,
   })
@@ -129,20 +146,24 @@ export function diaMes(isoOuDia: string): string {
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
 }
 
-/** O motivo, curto: "reunião 20/10" ou "recebeu 21/10". */
+/** O motivo, curto: "reunião 20/10", "recebeu 21/10" ou "na trilha, 8 de 15". */
 export function motivoCarencia(c: CarenciaEmail): string {
+  if (c.trilha) return `na trilha, ${c.trilha.feitas} de ${c.trilha.total}`
   if (c.motivo === 'reuniao' && c.ultima_reuniao) return `reunião ${diaMes(c.ultima_reuniao)}`
   return c.ultimo_envio ? `recebeu ${diaMes(c.ultimo_envio)}` : 'reunião recente'
 }
 
 /** Texto único de "por que não dá para mandar e-mail" (tooltip e avisos). */
 export function textoCarencia(c: CarenciaEmail): string {
+  if (c.trilha) {
+    return `Não pode receber e-mail: ainda está na trilha (${c.trilha.feitas} de ${c.trilha.total} etapas). A reunião e o convite liberam quando concluir.`
+  }
   const porque = c.motivo === 'reuniao' && c.ultima_reuniao
     ? `teve reunião em ${diaMes(c.ultima_reuniao)} (regra dos ${CARENCIA_REUNIAO_DIAS} dias)`
     : c.ultimo_envio
       ? `recebeu um em ${diaMes(c.ultimo_envio)} (regra dos ${CARENCIA_EMAIL_DIAS} dias)`
       : 'teve reunião recente'
-  return `Não pode receber e-mail: ${porque}. Só volta a poder em ${diaMes(c.libera_em)}.`
+  return `Não pode receber e-mail: ${porque}.${c.libera_em ? ` Só volta a poder em ${diaMes(c.libera_em)}.` : ''}`
 }
 
 /** Dias corridos até poder receber de novo (0 = já hoje). */
@@ -159,9 +180,14 @@ export function quandoLibera(liberaEm: string): string {
   return n <= 0 ? 'hoje' : n === 1 ? 'amanhã' : `em ${n} dias`
 }
 
+/** "libera 12/01 (em 6 dias)" ou "libera ao concluir". */
+export function liberaCarencia(c: CarenciaEmail): string {
+  return c.libera_em ? `libera ${diaMes(c.libera_em)} (${quandoLibera(c.libera_em)})` : 'libera ao concluir'
+}
+
 /** A regra, numa frase — a mesma em todas as telas de envio. */
 export const REGRA_CARENCIA =
-  `Quem teve reunião nos últimos ${CARENCIA_REUNIAO_DIAS} dias ou recebeu e-mail da coordenação nos últimos ${CARENCIA_EMAIL_DIAS} não pode receber e-mail nenhum (convocação ou personalizada) até o prazo acabar.`
+  `Quem teve reunião nos últimos ${CARENCIA_REUNIAO_DIAS} dias ou recebeu e-mail da coordenação nos últimos ${CARENCIA_EMAIL_DIAS} não pode receber e-mail nenhum (convocação ou personalizada) até o prazo acabar. Quem ainda está na trilha também não, até concluir.`
 
 // ─── Contador diário (limite auto-imposto de 200/dia) ────────────────────────
 

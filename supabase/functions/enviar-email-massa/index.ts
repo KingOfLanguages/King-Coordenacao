@@ -27,6 +27,11 @@
 // fora, nos dois modos — "Personalizada" também é convite na prática. A tela já
 // não deixa selecionar, mas quem decide é este passo.
 //
+// Quem ainda está no Welcome Path também fica de fora (wp_trilha_aberta,
+// migration 20260819): a reunião com a coordenação só abre quando ele conclui, e
+// o convite levaria para um /agendar fechado. Volta como 'carencia' com
+// motivo 'trilha' — assim a aba aberta com o JS antigo já sabe mostrar.
+//
 // Secrets: BREVO_API_KEY, BREVO_FROM_EMAIL, BREVO_FROM_NAME (mesmos das outras fns)
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -115,6 +120,8 @@ interface ResultadoDisparo {
   erro?: string | null
   /** Só em 'carencia': dia (YYYY-MM-DD) em que volta a poder receber. */
   libera_em?: string
+  /** Só em 'carencia': 'trilha' = ainda no Welcome Path, sem data para liberar. */
+  motivo?: 'trilha'
 }
 
 /** Hoje + n dias, em São Paulo (YYYY-MM-DD) — mesma conta do email_trava(). */
@@ -222,6 +229,14 @@ serve(async (req) => {
     liberaPor.set(c.professor_id, c.libera_em)
   }
 
+  // ── 3c. Ainda na trilha: não recebe convite até concluir (falha fechada) ─────
+  const { data: trilha, error: triErr } = await admin.rpc('wp_trilha_aberta', { p_professor_ids: ids })
+  if (triErr) {
+    console.error('[enviar-email-massa] erro ao conferir a trilha:', triErr.message)
+    return json({ error: 'Não consegui conferir quem ainda está na trilha — nada foi enviado. Tente de novo.' }, 503)
+  }
+  const naTrilha = new Set(((trilha ?? []) as { professor_id: string }[]).map(t => t.professor_id))
+
   // ── 4. Envio via Brevo (sequencial) ──────────────────────────────────────────
   const brevoKey = Deno.env.get('BREVO_API_KEY')
   if (!brevoKey) return json({ error: 'Envio de e-mail não configurado (BREVO_API_KEY ausente).' }, 503)
@@ -253,6 +268,13 @@ serve(async (req) => {
 
     if (!email) {
       resultados.push({ professor_id: m.professor_id, nome, email: null, status: 'sem_email' })
+      continue
+    }
+
+    // Na trilha vem antes da carência: é o que segura até ele concluir.
+    if (naTrilha.has(m.professor_id)) {
+      console.log(`[enviar-email-massa] ⏸ ${nome}: ainda na trilha`)
+      resultados.push({ professor_id: m.professor_id, nome, email, status: 'carencia', motivo: 'trilha' })
       continue
     }
 
